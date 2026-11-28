@@ -378,6 +378,8 @@
       <div><label for="e-nome">Nome da empresa</label><input id="e-nome" placeholder="Ex.: MAC Tecnology"></div>
       <div><label for="e-tel">Telefone</label><input id="e-tel" type="tel" placeholder="(11) 99999-9999"></div>
       <div class="full"><label for="e-end">Endereço / cidade</label><input id="e-end"></div>
+      <div class="full"><label for="e-horario">Horário de atendimento (vai nas mensagens do WhatsApp)</label>
+        <input id="e-horario" placeholder="Ex.: Seg a sex 08:00 às 18:00 · Sábado 08:00 às 13:00"></div>
     </div>
     <div class="card">
       <h3>Aparência</h3>
@@ -530,7 +532,12 @@ async function shareText(title, text) {
   try { await navigator.clipboard.writeText(text); toast('Texto copiado. Cole onde quiser enviar.'); }
   catch { toast('Não foi possível compartilhar neste aparelho'); }
 }
-const getEmpresa = async () => (await getMeta('empresa')) || {};
+const HORARIO_PADRAO = 'Seg a sex 08:00 às 18:00 · Sábado 08:00 às 13:00';
+const getEmpresa = async () => {
+  const e = (await getMeta('empresa')) || {};
+  if (e.horario === undefined) e.horario = HORARIO_PADRAO; // vazio = sem horário na mensagem
+  return e;
+};
 // Reduz a foto para no máx. 1600px (economiza espaço)
 function compressImage(file) {
   return new Promise((res, rej) => {
@@ -859,11 +866,11 @@ async function orcText(o) {
     L.push('', '*Peças / itens*');
     orc.itens.forEach(i => L.push(`• ${num(i.qtd)}x ${i.desc} — ${brl(num(i.qtd) * num(i.valor))}`));
   }
-  if (num(orc.maoObra)) L.push('Mão de obra: ' + brl(orc.maoObra));
   L.push('', `*TOTAL: ${brl(orcTotal(orc))}*`);
   L.push('Válido até ' + fmtDate(addDays(orc.data || today(), orc.validade || 7)));
   if (num(o.garantia)) L.push(`Garantia: ${num(o.garantia)} dias`);
   if (orc.obs) L.push('', orc.obs);
+  if (e.horario) L.push('', '🕒 Atendimento: ' + e.horario);
   return L.join('\n');
 }
 async function orcHTML(o) {
@@ -1067,6 +1074,7 @@ $('btn-r-whats').onclick = async () => {
     if (t) L.push(`   Orçamento: ${brl(t)} (${o.orcamento.status})`);
   }
   if (e.tel) L.push('', 'Dúvidas: ' + e.tel);
+  if (e.horario) { if (!e.tel) L.push(''); L.push('🕒 Atendimento: ' + e.horario); }
   if (!phone) toast('Cliente sem telefone: escolha o contato no WhatsApp');
   openWhats(phone, L.join('\n'));
 };
@@ -1156,6 +1164,7 @@ async function openConfig() {
   formDirty = itemDirty = false;
   const e = await getEmpresa();
   $('e-nome').value = e.nome || ''; $('e-tel').value = e.tel || ''; $('e-end').value = e.end || '';
+  $('e-horario').value = e.horario || '';
   $('cfg-client').value = (await getMeta('clientId')) || '';
   const conta = await getMeta('conta'), on = await getMeta('driveOn');
   $('cfg-conta').textContent = on ? 'Conectado como ' + (conta || 'conta Google') : 'Sem conta: as OS ficam só neste aparelho';
@@ -1169,7 +1178,8 @@ async function openConfig() {
 $('btn-config').onclick = openConfig;
 $('cfg-back').onclick = goBack;
 $('cfg-save').onclick = async () => {
-  await setMeta('empresa', { nome: $('e-nome').value.trim(), tel: $('e-tel').value.trim(), end: $('e-end').value.trim() });
+  await setMeta('empresa', { nome: $('e-nome').value.trim(), tel: $('e-tel').value.trim(), end: $('e-end').value.trim(),
+    horario: $('e-horario').value.trim() });
   await setMeta('clientId', $('cfg-client').value.trim());
   toast('Configurações salvas'); goTo('list');
 };
