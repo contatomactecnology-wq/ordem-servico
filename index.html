@@ -214,6 +214,7 @@
       <div><label for="f-codigo">Código do fabricante</label><input id="f-codigo" placeholder="Ex.: BN41-02568A"></div>
       <div><label for="f-cliente">Cliente</label><input id="f-cliente" list="dl-clientes" placeholder="Nome do cliente"></div>
       <div><label for="f-telefone">Telefone / WhatsApp</label><input id="f-telefone" type="tel" inputmode="tel" placeholder="(11) 99999-9999"></div>
+      <div class="full"><label for="f-endereco">Endereço do cliente</label><input id="f-endereco" autocomplete="street-address" placeholder="Rua, número, bairro, cidade"></div>
       <div><label for="f-entrada">Data de entrada</label><input id="f-entrada" type="date"></div>
       <div><label for="f-saida">Data de saída</label><input id="f-saida" type="date"></div>
       <div><label for="f-garantia">Garantia (dias)</label><input id="f-garantia" type="number" min="0" value="90"></div>
@@ -601,7 +602,7 @@ async function renderList() {
   const st = $('filter-status').value;
   let all = (await getAll()).filter(o => !o.deleted).sort((a, b) => b.createdAt - a.createdAt);
   if (st) all = all.filter(o => normStatus(o.status) === st);
-  if (q) all = all.filter(o => [o.numero, o.nome, o.codigo, o.cliente, o.telefone, o.defeito, o.solucao,
+  if (q) all = all.filter(o => [o.numero, o.nome, o.codigo, o.cliente, o.telefone, o.endereco, o.defeito, o.solucao,
     ...(o.componentes || []).map(c => c.nome + ' ' + c.codigo)].join(' ').toLowerCase().includes(q));
   const el = $('list');
   if (!all.length) { el.innerHTML = `<div class="empty">Nenhuma OS encontrada.<br>Clique em <b>+ Nova OS</b> para começar.</div>`; return; }
@@ -627,7 +628,7 @@ $('search').addEventListener('input', renderList);
 $('filter-status').addEventListener('change', renderList);
 
 // ---------- Formulário da OS ----------
-const FIELDS = ['nome', 'codigo', 'cliente', 'telefone', 'entrada', 'saida', 'garantia', 'status', 'defeito', 'solucao'];
+const FIELDS = ['nome', 'codigo', 'cliente', 'telefone', 'endereco', 'entrada', 'saida', 'garantia', 'status', 'defeito', 'solucao'];
 let current = null; // OS em edição
 
 async function fillClientList() {
@@ -638,7 +639,7 @@ async function fillClientList() {
 function openForm(o, from = 'list') {
   formReturn = from;
   current = o ? structuredClone(o) : {
-    id: crypto.randomUUID(), numero: null, fotos: [], nome: '', codigo: '', cliente: '', telefone: '',
+    id: crypto.randomUUID(), numero: null, fotos: [], nome: '', codigo: '', cliente: '', telefone: '', endereco: '',
     entrada: today(), saida: '', garantia: 90, status: 'Aberta',
     defeito: '', solucao: '', componentes: [], baixa: {}, createdAt: Date.now()
   };
@@ -693,12 +694,15 @@ $('view-form').addEventListener('input', e => {
   if (e.target.closest('#orc-card')) updateOrcTotals();
 });
 $('f-cliente').addEventListener('change', async () => {
-  // Cliente já cadastrado: completa o telefone usado na última OS dele
+  // Cliente já cadastrado: completa o telefone e o endereço usados nas últimas OS dele
   const c = $('f-cliente').value.trim().toLowerCase();
-  if (!c || $('f-telefone').value.trim()) return;
-  const prev = (await getAll()).filter(o => !o.deleted && o.telefone && o.cliente?.trim().toLowerCase() === c)
-    .sort((a, b) => b.createdAt - a.createdAt)[0];
-  if (prev) $('f-telefone').value = prev.telefone;
+  if (!c) return;
+  const doCliente = (await getAll()).filter(o => !o.deleted && o.cliente?.trim().toLowerCase() === c)
+    .sort((a, b) => b.createdAt - a.createdAt);
+  for (const campo of ['telefone', 'endereco']) {
+    const el = $('f-' + campo), prev = doCliente.find(o => o[campo]?.trim());
+    if (!el.value.trim() && prev) { el.value = prev[campo]; formDirty = true; }
+  }
 });
 
 // Fotos
@@ -837,6 +841,7 @@ async function orcHTML(o) {
       <h2>Orçamento ${esc(o.numero)}</h2>
       <p>Data: ${fmtDate(orc.data || today())} · Válido até ${fmtDate(addDays(orc.data || today(), orc.validade || 7))}</p>
       <p><b>Cliente:</b> ${esc(o.cliente || '—')} ${o.telefone ? '· ' + esc(o.telefone) : ''}<br>
+         ${o.endereco ? '<b>Endereço:</b> ' + esc(o.endereco) + '<br>' : ''}
          <b>Equipamento:</b> ${esc(o.nome)} ${o.codigo ? '(' + esc(o.codigo) + ')' : ''}<br>
          ${o.defeito ? '<b>Defeito:</b> ' + esc(o.defeito) + '<br>' : ''}
          ${o.solucao ? '<b>Serviço:</b> ' + esc(o.solucao) : ''}</p>
@@ -1080,6 +1085,7 @@ $('btn-print').onclick = async () => {
       <table>
         <tr><th>Placa</th><td>${esc(o.nome)}</td><th>Código fabricante</th><td>${esc(o.codigo || '—')}</td></tr>
         <tr><th>Cliente</th><td>${esc(o.cliente || '—')}</td><th>Telefone</th><td>${esc(o.telefone || '—')}</td></tr>
+        ${o.endereco ? `<tr><th>Endereço</th><td colspan="3">${esc(o.endereco)}</td></tr>` : ''}
         <tr><th>Entrada</th><td>${fmtDate(o.entrada)}</td><th>Saída</th><td>${fmtDate(o.saida)}</td></tr>
         <tr><th>Status</th><td>${esc(normStatus(o.status))}</td><th>Garantia</th><td>${esc(o.garantia || 0)} dias${o.saida ? ' (até ' + fmtDate(addDays(o.saida, o.garantia)) + ')' : ''}</td></tr>
         <tr><th>Orçamento</th><td>${esc(o.orcamento.status)}</td><th>Valor</th><td>${tot ? brl(tot) : '—'}</td></tr>
