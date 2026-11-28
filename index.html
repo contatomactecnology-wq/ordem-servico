@@ -111,6 +111,17 @@
   .hint { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
   .empty { text-align: center; color: var(--muted); padding: 40px 10px; }
   .hidden { display: none !important; }
+  /* Tela de entrada */
+  .login { position: fixed; inset: 0; z-index: 50; background: var(--bg); display: grid; place-items: center; padding: 16px; overflow: auto; }
+  .login-box { max-width: 420px; width: 100%; text-align: center; background: var(--card); border: 1px solid var(--line);
+    border-radius: 16px; padding: 28px 22px; }
+  .login-logo { font-size: 44px; }
+  .login-box h2 { margin: 6px 0 10px; }
+  .login-box p { color: var(--muted); }
+  .login-btn { width: 100%; margin-top: 18px; padding: 13px; font-size: 16px; }
+  .login-link { background: none; border: 0; color: var(--accent); margin-top: 10px; text-decoration: underline; }
+  .login-erro { color: var(--danger) !important; min-height: 1em; margin-top: 10px; }
+  .conta-linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
   #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 20; cursor: zoom-out; }
   #viewer img { max-width: 95vw; max-height: 95vh; }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #222; color: #fff;
@@ -141,6 +152,18 @@
 </style>
 </head>
 <body>
+<div id="login" class="login hidden" role="dialog" aria-modal="true" aria-labelledby="login-titulo">
+  <div class="login-box">
+    <div class="login-logo">🔧</div>
+    <h2 id="login-titulo">Ordens de Serviço</h2>
+    <p>Entre com a sua conta Google. O app cria a pasta <b>Ordens de Serviço</b> no seu Google Drive e guarda lá
+      as OS, as fotos e o estoque. No celular e no computador, a mesma conta mostra as mesmas OS.</p>
+    <button class="primary login-btn" id="btn-login">Entrar com Google</button>
+    <button class="login-link" id="btn-sem-conta">Usar sem conta neste aparelho</button>
+    <p class="login-erro" id="login-erro" role="alert"></p>
+    <p class="hint">O app só enxerga os arquivos que ele mesmo cria no seu Drive.</p>
+  </div>
+</div>
 <header>
   <div class="top">
     <h1>🔧 <span class="h-long">Ordens de Serviço</span><span class="h-short">OS</span></h1>
@@ -367,7 +390,8 @@
     </div>
     <div class="card">
       <h3>Google Drive</h3>
-      <p class="hint">As OS e o estoque ficam no aparelho e são copiados para a pasta <b>Ordens de Serviço</b> do seu Google Drive.</p>
+      <p class="hint">As OS, as fotos e o estoque ficam no aparelho e são copiados para a pasta <b>Ordens de Serviço</b> do seu Google Drive.</p>
+      <div class="conta-linha"><span id="cfg-conta">—</span><button id="btn-sair">Sair da conta</button></div>
       <label for="cfg-client" style="margin-top:10px">Client ID do Google (OAuth)</label>
       <input id="cfg-client" placeholder="Deixe em branco para usar o padrão">
       <p id="cfg-status" class="hint"></p>
@@ -680,6 +704,9 @@ async function save() {
   const neg = await applyStock(current.baixa, use);
   current.baixa = use;
   current.updatedAt = Date.now();
+  // Mantém a lista de fotos já enviadas ao Drive (a sincronização pode ter gravado enquanto a OS estava aberta)
+  const gravada = (await getAll()).find(o => o.id === current.id);
+  if (gravada?.fotosDrive) current.fotosDrive = gravada.fotosDrive;
   await putOS(current);
   formDirty = false;
   $('f-num').textContent = current.numero;
@@ -1130,6 +1157,10 @@ async function openConfig() {
   const e = await getEmpresa();
   $('e-nome').value = e.nome || ''; $('e-tel').value = e.tel || ''; $('e-end').value = e.end || '';
   $('cfg-client').value = (await getMeta('clientId')) || '';
+  const conta = await getMeta('conta'), on = await getMeta('driveOn');
+  $('cfg-conta').textContent = on ? 'Conectado como ' + (conta || 'conta Google') : 'Sem conta: as OS ficam só neste aparelho';
+  $('btn-sair').textContent = on ? 'Sair da conta' : 'Entrar com Google';
+  $('btn-sair').dataset.acao = on ? 'sair' : 'entrar';
   const last = await getMeta('lastSync');
   $('cfg-status').textContent = 'Endereço deste app: ' + location.origin +
     (last ? ' · Última sincronização: ' + new Date(last).toLocaleString('pt-BR') : '');
@@ -1175,59 +1206,137 @@ $('import-file').onchange = async e => {
 };
 
 // ---------- Google Drive ----------
-// Cada OS e cada item de estoque vira um arquivo JSON na pasta "Ordens de Serviço" do Drive.
+// Cada pessoa entra com a própria conta Google. O app cria no Drive dela a pasta "Ordens de Serviço":
+//   Ordens de Serviço/OS-2026-0001.json, EST-*.json   (um arquivo por OS e por item de estoque)
+//   Ordens de Serviço/Fotos/OS-2026-0001/*.jpg        (as fotos de cada OS, abrem direto no Drive)
 // Na sincronização vale a versão mais recente (campo updatedAt) de cada registro.
+// Escopo drive.file: o app só enxerga o que ele mesmo criou no Drive.
 const drive = (() => {
   const API = 'https://www.googleapis.com/drive/v3', UP = 'https://www.googleapis.com/upload/drive/v3';
-  const FOLDER = 'Ordens de Serviço';
+  const FOLDER = 'Ordens de Serviço', FOTOS = 'Fotos', PASTA = 'application/vnd.google-apps.folder';
   // Client ID público do projeto "Ordem de Servico" no Google Cloud (pode ser trocado em ⚙️)
   const DEFAULT_CLIENT_ID = '712074222194-hdiaqg8o8l1heivb7r94kd7gc59bvbk9.apps.googleusercontent.com';
+  const SCOPE = 'https://www.googleapis.com/auth/drive.file';
   const KINDS = ['os', 'estoque'];
-  let token = null, tokenExp = 0, tokenClient = null, folderId = null, busy = null, timer = null;
+  const AUTO_MS = 2 * 60 * 1000; // sincroniza sozinho a cada 2 minutos com o app aberto
+  let token = null, tokenExp = 0, folderId = null, fotosId = null, busy = null, timer = null, expTimer = null;
+  const pastasOS = new Map();
 
   const setBtn = txt => $('btn-sync').textContent = txt;
-  const connected = () => token && Date.now() < tokenExp;
+  const connected = () => !!token && Date.now() < tokenExp;
+  const q = s => encodeURIComponent(s);
+  const aspas = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
-  function getToken(silent) {
+  // Pede o token ao Google. prompt '' = sem perguntar de novo (se a pessoa já autorizou);
+  // 'select_account' = deixa escolher a conta. O Google só abre a janela a partir de um toque.
+  function getToken(prompt = '') {
     return new Promise(async (res, rej) => {
       const clientId = (await getMeta('clientId')) || DEFAULT_CLIENT_ID;
       if (!window.google?.accounts?.oauth2) return rej(new Error('Sem internet ou Google bloqueado'));
-      tokenClient = google.accounts.oauth2.initTokenClient({
-        client_id: clientId,
-        scope: 'https://www.googleapis.com/auth/drive.file',
+      const conta = await getMeta('conta');
+      const client = google.accounts.oauth2.initTokenClient({
+        client_id: clientId, scope: SCOPE, ...(conta && prompt === '' ? { login_hint: conta } : {}),
         callback: r => {
           if (r.error) return rej(new Error(r.error));
           token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
-          setMeta('driveOn', true); res(token);
+          clearTimeout(expTimer); expTimer = setTimeout(expirou, tokenExp - Date.now());
+          res(token);
         },
         error_callback: e => rej(new Error(e.type || 'cancelado'))
       });
-      tokenClient.requestAccessToken({ prompt: silent ? '' : undefined });
+      client.requestAccessToken({ prompt });
     });
   }
+  function expirou() { token = null; armarRenovacao(); setBtn('☁️ Reconectar'); }
 
   async function api(url, opts = {}) {
     const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
-    if (r.status === 401) { token = null; throw new Error('Sessão do Google expirou'); }
+    if (r.status === 401) { expirou(); throw new Error('Sessão do Google expirou'); }
     if (!r.ok) throw new Error('Drive: ' + r.status + ' ' + (await r.text()).slice(0, 200));
     return r;
   }
-  const q = s => encodeURIComponent(s);
+  const json = async (url, opts) => (await api(url, opts)).json();
 
-  async function ensureFolder() {
-    if (folderId) return folderId;
-    const r = await (await api(`${API}/files?q=${q(`name='${FOLDER}' and mimeType='application/vnd.google-apps.folder' and trashed=false`)}&fields=files(id)`)).json();
-    if (r.files.length) return folderId = r.files[0].id;
-    const c = await (await api(`${API}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: FOLDER, mimeType: 'application/vnd.google-apps.folder' }) })).json();
-    return folderId = c.id;
+  async function quemSou() {
+    const r = await json(`${API}/about?fields=user(emailAddress,displayName)`);
+    return r.user || {};
   }
 
-  // Mapa "tipo:id" -> arquivo no Drive (arquivos antigos, sem tipo, são OS)
+  async function acharOuCriarPasta(nome, pai, props) {
+    let busca = `mimeType='${PASTA}' and trashed=false and name='${aspas(nome)}'` + (pai ? ` and '${pai}' in parents` : '');
+    if (props) busca = `mimeType='${PASTA}' and trashed=false and '${pai}' in parents and appProperties has { key='osId' and value='${aspas(props.osId)}' }`;
+    const r = await json(`${API}/files?q=${q(busca)}&fields=files(id)`);
+    if (r.files.length) return r.files[0].id;
+    const meta = { name: nome, mimeType: PASTA, ...(pai ? { parents: [pai] } : {}), ...(props ? { appProperties: props } : {}) };
+    return (await json(`${API}/files?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(meta) })).id;
+  }
+  async function ensureFolder() {
+    if (!folderId) folderId = await acharOuCriarPasta(FOLDER);
+    return folderId;
+  }
+  async function pastaFotosDaOS(o) {
+    if (pastasOS.has(o.id)) return pastasOS.get(o.id);
+    if (!fotosId) fotosId = await acharOuCriarPasta(FOTOS, folderId);
+    const id = await acharOuCriarPasta(o.numero || o.id, fotosId, { osId: o.id });
+    pastasOS.set(o.id, id);
+    return id;
+  }
+
+  // Impressão digital de uma foto (para não enviar de novo a mesma foto)
+  function hashFoto(s) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < s.length; i += 7) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+    return h.toString(16) + '-' + s.length;
+  }
+  async function enviarFoto(dataURI, pai, nome) {
+    const blob = await (await fetch(dataURI)).blob();
+    const boundary = 'ft' + Math.random().toString(36).slice(2);
+    const meta = { name: nome, mimeType: blob.type || 'image/jpeg', parents: [pai] };
+    const body = new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n`
+      + `--${boundary}\r\nContent-Type: ${meta.mimeType}\r\n\r\n`, blob, `\r\n--${boundary}--`]);
+    return (await json(`${UP}/files?uploadType=multipart&fields=id`, { method: 'POST',
+      headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body })).id;
+  }
+  async function baixarFoto(id) {
+    const blob = await (await api(`${API}/files/${id}?alt=media`)).blob();
+    return new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(blob); });
+  }
+
+  // As fotos da OS viram arquivos .jpg; o JSON guarda só a lista (fotosDrive).
+  async function sincronizarFotos(o) {
+    const antes = new Map(); // impressão digital -> ids já no Drive (pode haver fotos repetidas)
+    for (const f of o.fotosDrive || []) antes.set(f.h, [...(antes.get(f.h) || []), f.id]);
+    const depois = [];
+    for (const [i, f] of (o.fotos || []).entries()) {
+      const h = hashFoto(f);
+      const id = antes.get(h)?.shift() || await enviarFoto(f, await pastaFotosDaOS(o), `${o.numero || 'OS'}-foto-${i + 1}.jpg`);
+      depois.push({ h, id });
+    }
+    for (const id of [...antes.values()].flat()) // fotos tiradas da OS vão para a lixeira do Drive
+      await api(`${API}/files/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ trashed: true }) }).catch(() => {});
+    o.fotosDrive = depois;
+    await putIn('os', o); // guarda os ids das fotos no aparelho (sem mudar updatedAt)
+  }
+  async function trazerFotos(o, local) {
+    if ((o.fotos && o.fotos.length) || !o.fotosDrive?.length) return o; // formato antigo: fotos dentro do JSON
+    const jaTenho = new Map();
+    (local?.fotosDrive || []).forEach((f, i) => { if (local.fotos?.[i]) jaTenho.set(f.id, local.fotos[i]); });
+    // Guarda cada foto com a impressão digital da cópia deste aparelho, para reconhecer a mesma foto depois
+    const fotos = [], lista = [];
+    for (const f of o.fotosDrive) {
+      const dado = jaTenho.get(f.id) || await baixarFoto(f.id).catch(() => null);
+      if (dado) { fotos.push(dado); lista.push({ id: f.id, h: hashFoto(dado) }); }
+    }
+    o.fotos = fotos; o.fotosDrive = lista;
+    return o;
+  }
+
   async function listRemote() {
     const map = new Map(); let page = '';
     do {
-      const r = await (await api(`${API}/files?q=${q(`'${folderId}' in parents and trashed=false`)}&pageSize=1000&fields=nextPageToken,files(id,appProperties)${page ? '&pageToken=' + page : ''}`)).json();
+      const r = await json(`${API}/files?q=${q(`'${folderId}' in parents and trashed=false and mimeType!='${PASTA}'`)}&pageSize=1000&fields=nextPageToken,files(id,appProperties)${page ? '&pageToken=' + page : ''}`);
       for (const f of r.files) if (f.appProperties?.osId)
         map.set((f.appProperties.kind || 'os') + ':' + f.appProperties.osId, { fileId: f.id, updatedAt: Number(f.appProperties.updatedAt || 0) });
       page = r.nextPageToken;
@@ -1236,6 +1345,8 @@ const drive = (() => {
   }
 
   async function upload(kind, o, fileId) {
+    if (kind === 'os' && (o.fotos?.length || o.fotosDrive?.length)) await sincronizarFotos(o);
+    const dados = kind === 'os' ? { ...o, fotos: [] } : o;
     const name = kind === 'os' ? (o.numero || o.id) + '.json'
       : 'EST-' + String(o.nome || o.id).replace(/[^\w\-]+/g, '_').slice(0, 40) + '.json';
     const meta = { name, mimeType: 'application/json',
@@ -1243,14 +1354,15 @@ const drive = (() => {
     if (!fileId) meta.parents = [folderId];
     const boundary = 'os' + Math.random().toString(36).slice(2);
     const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
-      `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(o)}\r\n--${boundary}--`;
+      `--${boundary}\r\nContent-Type: application/json\r\n\r\n${JSON.stringify(dados)}\r\n--${boundary}--`;
     await api(`${UP}/files${fileId ? '/' + fileId : ''}?uploadType=multipart&fields=id`, {
       method: fileId ? 'PATCH' : 'POST', headers: { 'Content-Type': 'multipart/related; boundary=' + boundary }, body });
   }
 
   async function doSync(quiet) {
-    if (!connected()) await getToken(true);
+    if (!connected()) throw new Error('Toque em ☁️ para entrar no Google');
     setBtn('☁️ …');
+    if (!(await getMeta('conta'))) await setMeta('conta', (await quemSou()).emailAddress || '');
     await ensureFolder();
     const remote = await listRemote();
     let up = 0, down = 0;
@@ -1262,9 +1374,11 @@ const drive = (() => {
       }
       for (const [key, r] of remote) {
         if (!key.startsWith(kind + ':')) continue;
-        const o = local.get(key.slice(kind.length + 1));
-        if (!o || r.updatedAt > (o.updatedAt || 0)) {
-          await putIn(kind, await (await api(`${API}/files/${r.fileId}?alt=media`)).json()); down++;
+        const atual = local.get(key.slice(kind.length + 1));
+        if (!atual || r.updatedAt > (atual.updatedAt || 0)) {
+          let o = await json(`${API}/files/${r.fileId}?alt=media`);
+          if (kind === 'os') o = await trazerFotos(o, atual);
+          await putIn(kind, o); down++;
         }
       }
     }
@@ -1278,27 +1392,128 @@ const drive = (() => {
     if (!busy) busy = doSync(quiet)
       .catch(e => {
         if (!quiet) toast('Erro ao sincronizar: ' + e.message);
-        setBtn(connected() ? '☁️ Sincronizar' : '☁️ Conectar');
+        setBtn(connected() ? '☁️ Sincronizar' : '☁️ Reconectar');
         throw e;
       })
       .finally(() => busy = null);
     return busy;
   }
-  // Depois de salvar: envia em segundo plano se já estiver conectado
+  // Depois de salvar: envia em segundo plano
   function syncLater() {
     if (!connected()) { setBtn('☁️ Pendente'); return; }
     clearTimeout(timer); timer = setTimeout(() => sync(true).catch(() => {}), 800);
   }
-  return { sync, syncLater, connected };
+
+  // O Google só renova o login a partir de um toque da pessoa. Então, quando o login venceu,
+  // o primeiro toque em qualquer lugar do app renova (a janela do Google abre e fecha sozinha).
+  let armado = false;
+  async function renovar() {
+    armado = false;
+    if (connected() || !(await getMeta('driveOn'))) return;
+    try { await getToken(''); await sync(true); } catch { setBtn('☁️ Reconectar'); }
+  }
+  function armarRenovacao() {
+    if (armado) return; armado = true;
+    document.addEventListener('pointerdown', e => {
+      if (e.target.closest('#login, #btn-sync')) { armado = false; armarRenovacao(); return; }
+      renovar();
+    }, { once: true, capture: true });
+  }
+
+  async function apagarDoAparelho() {
+    await tx('os', 'readwrite', s => s.clear());
+    await tx('estoque', 'readwrite', s => s.clear());
+    await tx('meta', 'readwrite', async s => {
+      for (const k of await req(s.getAllKeys())) if (!['clientId', 'semConta'].includes(k)) s.delete(k);
+    });
+    folderId = fotosId = null; pastasOS.clear();
+  }
+
+  // Entrar com Google (botão da tela de entrada, ☁️ ou ⚙️): escolhe a conta, separa os dados
+  // de cada conta neste aparelho e sincroniza.
+  async function entrar() {
+    await getToken('select_account');
+    const eu = await quemSou(), email = eu.emailAddress || '';
+    const antes = await getMeta('conta');
+    if (antes && email && antes !== email) {
+      const n = (await getAll()).length + (await getAllFrom('estoque')).length;
+      if (n && !confirm(`Este aparelho está com as OS da conta ${antes}.\n\nPara entrar com ${email}, elas saem deste aparelho `
+        + `(continuam guardadas no Drive de ${antes}). Alterações ainda não sincronizadas dessa conta serão perdidas.\n\nContinuar?`)) {
+        google.accounts.oauth2.revoke(token, () => {}); token = null; setBtn('☁️ Conectar');
+        throw new Error('cancelado');
+      }
+      await apagarDoAparelho();
+    }
+    folderId = fotosId = null; pastasOS.clear();
+    await setMeta('conta', email); await setMeta('driveOn', true); await setMeta('semConta', false);
+    await sync(false);
+    if (TABS.includes(view)) refresh(view);
+    return email;
+  }
+  async function sair() {
+    const conta = await getMeta('conta');
+    if (!confirm(`Sair da conta ${conta || 'Google'} neste aparelho?\n\nAs OS continuam no seu Google Drive e voltam quando você entrar de novo.`)) return false;
+    const ultima = (await getMeta('lastSync')) || 0;
+    if (connected()) await sync(true).catch(() => {});
+    else if ((await getAll()).some(o => (o.updatedAt || 0) > ultima)
+      && !confirm('Há alterações que ainda não foram para o Drive e serão perdidas. Sair mesmo assim?')) return false;
+    if (token) google.accounts.oauth2.revoke(token, () => {});
+    token = null; tokenExp = 0;
+    await apagarDoAparelho();
+    setBtn('☁️ Conectar');
+    return true;
+  }
+
+  async function iniciar() {
+    if (await getMeta('driveOn')) { setBtn('☁️ Reconectar'); armarRenovacao(); }
+    setInterval(() => { if (connected() && document.visibilityState === 'visible') sync(true).catch(() => {}); }, AUTO_MS);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState !== 'visible') return;
+      if (connected()) sync(true).catch(() => {}); else getMeta('driveOn').then(on => on && armarRenovacao());
+    });
+    window.addEventListener('online', () => { if (connected()) sync(true).catch(() => {}); });
+  }
+
+  return { sync, syncLater, connected, entrar, sair, iniciar, getToken };
 })();
 
-$('btn-sync').onclick = () => drive.sync(false).catch(() => {});
+// ☁️: entra (primeira vez), renova o login ou sincroniza agora
+$('btn-sync').onclick = async () => {
+  try {
+    if (!(await getMeta('driveOn'))) return void await drive.entrar();
+    if (!drive.connected()) await drive.getToken('');
+    await drive.sync(false);
+  } catch (e) { if (e.message !== 'cancelado') toast('Google Drive: ' + e.message); }
+};
+
+// ---------- Tela de entrada ----------
+async function mostrarEntrada(mostrar) {
+  $('login').classList.toggle('hidden', !mostrar);
+  $('login-erro').textContent = '';
+}
+$('btn-login').onclick = async () => {
+  $('login-erro').textContent = '';
+  try { const email = await drive.entrar(); mostrarEntrada(false); toast('Conectado como ' + email); }
+  catch (e) { if (e.message !== 'cancelado') $('login-erro').textContent = 'Não foi possível entrar: ' + e.message; }
+};
+$('btn-sem-conta').onclick = async () => { await setMeta('semConta', true); mostrarEntrada(false); };
+$('btn-sair').onclick = async () => {
+  if ($('btn-sair').dataset.acao === 'entrar') {
+    try { const email = await drive.entrar(); toast('Conectado como ' + email); openConfig(); }
+    catch (e) { if (e.message !== 'cancelado') toast('Não foi possível entrar: ' + e.message); }
+    return;
+  }
+  if (await drive.sair()) { renderList(); goTo('list'); mostrarEntrada(true); }
+};
 
 // ---------- Início ----------
 if ('serviceWorker' in navigator && location.protocol !== 'file:')
   navigator.serviceWorker.register('sw.js').catch(() => {});
-openDB().then(async d => { db = d; await loadStockCache(); renderList(); })
-  .catch(() => alert('Não foi possível abrir o banco de dados do navegador.'));
+openDB().then(async d => {
+  db = d; await loadStockCache(); renderList();
+  if (!(await getMeta('driveOn')) && !(await getMeta('semConta'))) mostrarEntrada(true);
+  drive.iniciar();
+}).catch(() => alert('Não foi possível abrir o banco de dados do navegador.'));
 </script>
 </body>
 </html>
