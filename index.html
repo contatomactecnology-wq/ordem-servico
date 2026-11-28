@@ -222,6 +222,15 @@
     </div>
 
     <div class="card">
+      <h3>🧾 Recibos para o cliente</h3>
+      <div class="row" style="margin-top:10px">
+        <button id="btn-rec-entrada">📥 Recibo de recebimento</button>
+        <button id="btn-rec-entrega">📤 Recibo de entrega</button>
+      </div>
+      <p class="hint" style="margin-top:8px">Abre o WhatsApp com o recibo pronto para o telefone do cliente.</p>
+    </div>
+
+    <div class="card">
       <label>Fotos da placa</label>
       <div class="photos" id="photos"></div>
       <div class="row" style="margin-top:10px">
@@ -861,11 +870,6 @@ async function orcText(o) {
   if (o.cliente) L.push('Cliente: ' + o.cliente);
   L.push('Equipamento: ' + o.nome + (o.codigo ? ` (${o.codigo})` : ''));
   if (o.defeito) L.push('Defeito: ' + o.defeito);
-  if (o.solucao) L.push('Serviço: ' + o.solucao);
-  if (orc.itens.length) {
-    L.push('', '*Peças / itens*');
-    orc.itens.forEach(i => L.push(`• ${num(i.qtd)}x ${i.desc} — ${brl(num(i.qtd) * num(i.valor))}`));
-  }
   L.push('', `*TOTAL: ${brl(orcTotal(orc))}*`);
   L.push('Válido até ' + fmtDate(addDays(orc.data || today(), orc.validade || 7)));
   if (num(o.garantia)) L.push(`Garantia: ${num(o.garantia)} dias`);
@@ -910,6 +914,48 @@ async function sendOrc(mode) {
   } else shareText('Orçamento ' + current.numero, text);
 }
 $('btn-orc-whats').onclick = () => sendOrc('whats');
+
+// ---------- Recibos (WhatsApp) ----------
+async function reciboText(o, tipo) {
+  const e = await getEmpresa(), L = [];
+  const equip = o.nome + (o.codigo ? ` (${o.codigo})` : '');
+  if (tipo === 'entrada') {
+    L.push(`*RECIBO DE RECEBIMENTO — ${o.numero}*`);
+    if (e.nome) L.push(e.nome + (e.tel ? ' · ' + e.tel : ''));
+    L.push('');
+    L.push(`Recebemos${o.cliente ? ' de *' + o.cliente + '*' : ''} o equipamento abaixo para análise e conserto:`);
+    L.push('', 'Equipamento: ' + equip);
+    if (o.defeito) L.push('Defeito informado: ' + o.defeito);
+    L.push('Data de entrada: ' + fmtDate(o.entrada || today()));
+    L.push('', `Guarde o número *${o.numero}* para acompanhar o serviço e retirar o equipamento.`);
+  } else {
+    const saida = o.saida || today(), tot = orcTotal(o.orcamento);
+    L.push(`*RECIBO DE ENTREGA — ${o.numero}*`);
+    if (e.nome) L.push(e.nome + (e.tel ? ' · ' + e.tel : ''));
+    L.push('');
+    L.push(`Entregamos${o.cliente ? ' a *' + o.cliente + '*' : ''} o equipamento abaixo:`);
+    L.push('', 'Equipamento: ' + equip);
+    L.push('Data de entrega: ' + fmtDate(saida));
+    if (tot) L.push(`Valor do serviço: *${brl(tot)}*`);
+    if (num(o.garantia)) L.push(`Garantia: ${num(o.garantia)} dias, até ${fmtDate(addDays(saida, o.garantia))}`);
+    L.push('', 'Obrigado pela preferência!');
+  }
+  if (e.horario) L.push('', '🕒 Atendimento: ' + e.horario);
+  return L.join('\n');
+}
+async function enviarRecibo(tipo) {
+  if (tipo === 'entrega' && normStatus($('f-status').value) !== 'Entregue'
+      && confirm('Marcar esta OS como "Entregue"? (a garantia passa a contar de hoje)')) {
+    $('f-status').value = 'Entregue';
+    if (!$('f-saida').value) $('f-saida').value = today();
+    renderStatus(); formDirty = true;
+  }
+  if (!(await save())) return;
+  if (!current.telefone) toast('Sem telefone na OS: escolha o contato no WhatsApp');
+  openWhats(current.telefone, await reciboText(current, tipo));
+}
+$('btn-rec-entrada').onclick = () => enviarRecibo('entrada');
+$('btn-rec-entrega').onclick = () => enviarRecibo('entrega');
 $('btn-orc-share').onclick = () => sendOrc('share');
 $('btn-orc-print').onclick = () => sendOrc('print');
 
