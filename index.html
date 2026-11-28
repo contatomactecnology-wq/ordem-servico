@@ -74,6 +74,23 @@
   .li-side { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
   .li-side small { color: var(--muted); }
   .badge { font-size: 12px; padding: 2px 8px; border-radius: 99px; border: 1px solid currentColor; white-space: nowrap; }
+  /* Status da OS: etiqueta cheia na lista e trilha de fases na ficha */
+  .badge.st { font-size: 13px; font-weight: 700; padding: 4px 10px; border: 0;
+    background: color-mix(in srgb, currentColor 16%, transparent); }
+  .status-card { border-left: 5px solid var(--st-cor, var(--accent)); }
+  .status-atual { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 12px; }
+  .status-rotulo { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); width: 100%; }
+  .status-nome { font-size: 24px; font-weight: 800; color: var(--st-cor, var(--accent)); }
+  .status-passo { color: var(--muted); font-size: 14px; }
+  .status-trilha { display: flex; flex-wrap: wrap; gap: 8px; }
+  .status-trilha button { display: flex; align-items: center; gap: 6px; padding: 9px 12px; border-radius: 99px;
+    font-weight: 600; border: 1px solid var(--line); background: var(--bg); color: var(--muted); }
+  .status-trilha button i { font-style: normal; font-size: 12px; width: 20px; height: 20px; border-radius: 50%;
+    display: grid; place-items: center; background: var(--line); color: var(--text); }
+  .status-trilha button.feito { color: var(--text); }
+  .status-trilha button.feito i { background: color-mix(in srgb, var(--c) 35%, transparent); }
+  .status-trilha button.atual { background: var(--c); border-color: var(--c); color: #fff; }
+  .status-trilha button.atual i { background: rgba(255,255,255,.25); color: #fff; }
   .photos { display: flex; gap: 10px; flex-wrap: wrap; }
   .photo { position: relative; }
   .photo img { width: 120px; height: 120px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); cursor: zoom-in; }
@@ -148,7 +165,6 @@
         <input id="search" placeholder="Buscar por nº OS, placa, código, cliente, defeito…" style="flex:1;min-width:180px">
         <select id="filter-status" style="width:auto">
           <option value="">Todos os status</option>
-          <option>Aberta</option><option>Concluída</option><option>Entregue</option>
         </select>
         <button class="primary" id="btn-new">+ Nova OS</button>
       </div>
@@ -172,6 +188,16 @@
       </div>
     </div>
 
+    <div class="card status-card">
+      <div class="status-atual">
+        <span class="status-rotulo">Status da bancada</span>
+        <span id="status-atual-nome" class="status-nome">—</span>
+        <span id="status-passo" class="status-passo"></span>
+      </div>
+      <div class="status-trilha" id="status-trilha" role="radiogroup" aria-label="Status da OS"></div>
+      <select id="f-status" class="hidden" aria-hidden="true" tabindex="-1"></select>
+    </div>
+
     <div class="card">
       <label>Fotos da placa</label>
       <div class="photos" id="photos"></div>
@@ -191,8 +217,6 @@
       <div><label for="f-entrada">Data de entrada</label><input id="f-entrada" type="date"></div>
       <div><label for="f-saida">Data de saída</label><input id="f-saida" type="date"></div>
       <div><label for="f-garantia">Garantia (dias)</label><input id="f-garantia" type="number" min="0" value="90"></div>
-      <div><label for="f-status">Status</label>
-        <select id="f-status"><option>Aberta</option><option>Concluída</option><option>Entregue</option></select></div>
       <div class="full"><label for="f-defeito">Defeito</label><textarea id="f-defeito" placeholder="Defeito relatado / encontrado"></textarea></div>
       <div class="full"><label for="f-solucao">Solução</label><textarea id="f-solucao" placeholder="O que foi feito"></textarea></div>
     </div>
@@ -294,7 +318,7 @@
     <div class="card grid tight">
       <div class="full"><label for="r-cliente">Cliente</label><select id="r-cliente"></select></div>
       <div><label for="r-status">Status da OS</label>
-        <select id="r-status"><option value="">Todos</option><option>Aberta</option><option>Concluída</option><option>Entregue</option></select></div>
+        <select id="r-status"><option value="">Todos</option></select></div>
       <div><label for="r-orc">Orçamento</label>
         <select id="r-orc"><option value="">Todos</option><option>Não enviado</option><option>Enviado</option><option>Aprovado</option><option>Recusado</option></select></div>
       <div><label for="r-de">Entrada de</label><input type="date" id="r-de"></div>
@@ -431,9 +455,39 @@ function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   document.body.appendChild(t); setTimeout(() => t.remove(), 2600);
 }
-const COLORS = { 'Aberta': 'var(--warn)', 'Concluída': 'var(--ok)', 'Entregue': 'var(--muted)',
+// Fases da bancada, da chegada do equipamento até a saída (nessa ordem).
+const STATUS = ['Aberta', 'Em análise', 'Orçamento', 'Aguardando aprovação', 'Em andamento',
+  'Aguardando peça', 'Revisão', 'Pronta', 'Entregue'];
+const STATUS_COR = {
+  'Aberta': '#d97706', 'Em análise': '#0891b2', 'Orçamento': '#ca8a04', 'Aguardando aprovação': '#db2777',
+  'Em andamento': '#2563eb', 'Aguardando peça': '#9333ea', 'Revisão': '#0d9488', 'Pronta': '#16a34a',
+  'Entregue': '#64748b'
+};
+// OS antigas usavam "Concluída": hoje é a fase "Pronta".
+const normStatus = s => s === 'Concluída' ? 'Pronta' : (STATUS.includes(s) ? s : 'Aberta');
+const COLORS = { ...STATUS_COR,
   'Não enviado': 'var(--muted)', 'Enviado': 'var(--accent)', 'Aprovado': 'var(--ok)', 'Recusado': 'var(--danger)' };
 const badge = s => `<span class="badge" style="color:${COLORS[s] || 'var(--muted)'}">${esc(s)}</span>`;
+const badgeStatus = s => { s = normStatus(s); return `<span class="badge st" style="color:${STATUS_COR[s]}">${esc(s)}</span>`; };
+for (const id of ['filter-status', 'f-status', 'r-status'])
+  $(id).insertAdjacentHTML('beforeend', STATUS.map(s => `<option>${esc(s)}</option>`).join(''));
+
+function renderStatus() {
+  const atual = normStatus($('f-status').value), i = STATUS.indexOf(atual);
+  $('status-atual-nome').textContent = atual;
+  $('status-passo').textContent = `fase ${i + 1} de ${STATUS.length}`;
+  document.querySelector('.status-card').style.setProperty('--st-cor', STATUS_COR[atual]);
+  $('status-trilha').innerHTML = STATUS.map((s, k) =>
+    `<button type="button" role="radio" aria-checked="${k === i}" data-st="${esc(s)}" style="--c:${STATUS_COR[s]}"
+      class="${k === i ? 'atual' : k < i ? 'feito' : ''}"><i>${k < i ? '✓' : k + 1}</i>${esc(s)}</button>`).join('');
+}
+$('status-trilha').addEventListener('click', e => {
+  const b = e.target.closest('button[data-st]'); if (!b) return;
+  $('f-status').value = b.dataset.st;
+  if (b.dataset.st === 'Entregue' && !$('f-saida').value) $('f-saida').value = today();
+  formDirty = true;
+  renderStatus();
+});
 const stat = (v, l, cls = '') => `<div class="stat"><b class="${cls}">${esc(v)}</b><span>${esc(l)}</span></div>`;
 // Link do WhatsApp: números brasileiros sem DDI ganham o 55
 function waLink(phone, text) {
@@ -546,7 +600,7 @@ async function renderList() {
   const q = $('search').value.trim().toLowerCase();
   const st = $('filter-status').value;
   let all = (await getAll()).filter(o => !o.deleted).sort((a, b) => b.createdAt - a.createdAt);
-  if (st) all = all.filter(o => o.status === st);
+  if (st) all = all.filter(o => normStatus(o.status) === st);
   if (q) all = all.filter(o => [o.numero, o.nome, o.codigo, o.cliente, o.telefone, o.defeito, o.solucao,
     ...(o.componentes || []).map(c => c.nome + ' ' + c.codigo)].join(' ').toLowerCase().includes(q));
   const el = $('list');
@@ -561,7 +615,7 @@ async function renderList() {
         <small>${esc(o.codigo || '—')} · Entrada ${fmtDate(o.entrada)}${o.cliente ? ' · ' + esc(o.cliente) : ''}</small>
         <small>${esc(o.defeito || '')}</small>
       </div>
-      <div class="li-side">${badge(o.status)}${tot ? `<small>${brl(tot)}</small>` : ''}</div>
+      <div class="li-side">${badgeStatus(o.status)}${tot ? `<small>${brl(tot)}</small>` : ''}</div>
     </div>`;
   }).join('');
 }
@@ -594,6 +648,7 @@ function openForm(o, from = 'list') {
   }
   $('f-num').textContent = current.numero || '(gerado ao salvar)';
   for (const k of FIELDS) $('f-' + k).value = current[k] ?? '';
+  $('f-status').value = normStatus(current.status); renderStatus();
   $('btn-delete').classList.toggle('hidden', !current.numero);
   renderPhotos(); renderComps(); renderOrc(); fillClientList();
   formDirty = false;
@@ -617,7 +672,8 @@ async function save() {
     if (drive.connected()) await drive.sync(true).catch(() => {});
     current.numero = await nextNumber();
   }
-  if (current.status !== 'Aberta' && !current.saida) { current.saida = today(); $('f-saida').value = current.saida; }
+  // A data de saída (e a garantia) conta a partir da entrega ao cliente.
+  if (current.status === 'Entregue' && !current.saida) { current.saida = today(); $('f-saida').value = current.saida; }
   // Baixa no estoque só da diferença desde o último salvamento
   const use = usage(current.componentes);
   const neg = await applyStock(current.baixa, use);
@@ -929,23 +985,24 @@ async function renderReport() {
   reportRows = all.filter(o => {
     const c = (o.cliente || '').trim().toLowerCase();
     if (fc === '__sem' ? c : (fc && c !== fc)) return false;
-    if (fs && o.status !== fs) return false;
+    if (fs && normStatus(o.status) !== fs) return false;
     if (fo && (o.orcamento?.status || 'Não enviado') !== fo) return false;
     if (de && (o.entrada || '') < de) return false;
     if (ate && (o.entrada || '') > ate) return false;
     return true;
   }).sort((a, b) => (b.entrada || '').localeCompare(a.entrada || '') || b.createdAt - a.createdAt);
-  const R = reportRows, cnt = s => R.filter(o => o.status === s).length;
+  const R = reportRows, cnt = s => R.filter(o => normStatus(o.status) === s).length;
+  const naBancada = R.filter(o => !['Pronta', 'Entregue'].includes(normStatus(o.status))).length;
   const tot = R.reduce((s, o) => s + orcTotal(o.orcamento), 0);
   const apr = R.filter(o => o.orcamento?.status === 'Aprovado').reduce((s, o) => s + orcTotal(o.orcamento), 0);
-  $('r-stats').innerHTML = stat(R.length, 'OS') + stat(cnt('Aberta'), 'Abertas') + stat(cnt('Concluída'), 'Concluídas')
+  $('r-stats').innerHTML = stat(R.length, 'OS') + stat(naBancada, 'Na bancada') + stat(cnt('Pronta'), 'Prontas')
     + stat(cnt('Entregue'), 'Entregues') + stat(brl(tot), 'Total orçado') + stat(brl(apr), 'Aprovado');
   $('r-title').textContent = !fc ? 'Todas as OS' : fc === '__sem' ? 'OS sem cliente' : reportClients.get(fc);
   $('btn-r-whats').disabled = !fc || fc === '__sem';
   $('r-body').innerHTML = R.map(o => `
     <tr data-id="${o.id}" style="cursor:pointer">
       <td><b>${esc(o.numero)}</b></td><td>${fmtDate(o.entrada)}</td><td>${esc(o.cliente || '—')}</td><td>${esc(o.nome)}</td>
-      <td>${badge(o.status)}</td><td>${badge(o.orcamento?.status || 'Não enviado')}</td><td class="num">${brl(orcTotal(o.orcamento))}</td>
+      <td>${badgeStatus(o.status)}</td><td>${badge(o.orcamento?.status || 'Não enviado')}</td><td class="num">${brl(orcTotal(o.orcamento))}</td>
     </tr>`).join('') || `<tr><td colspan="7" class="empty">Nenhuma OS com esses filtros.</td></tr>`;
 }
 for (const id of ['r-cliente', 'r-status', 'r-orc', 'r-de', 'r-ate']) $(id).addEventListener('change', renderReport);
@@ -969,7 +1026,7 @@ $('btn-r-whats').onclick = async () => {
   for (const o of reportRows) {
     const t = orcTotal(o.orcamento);
     L.push(`• *${o.numero}* — ${o.nome}${o.codigo ? ' (' + o.codigo + ')' : ''}`);
-    L.push(`   Entrada ${fmtDate(o.entrada)} · *${o.status}*${o.saida ? ' em ' + fmtDate(o.saida) : ''}`);
+    L.push(`   Entrada ${fmtDate(o.entrada)} · *${normStatus(o.status)}*${o.saida ? ' em ' + fmtDate(o.saida) : ''}`);
     if (t) L.push(`   Orçamento: ${brl(t)} (${o.orcamento.status})`);
   }
   if (e.tel) L.push('', 'Dúvidas: ' + e.tel);
@@ -986,7 +1043,7 @@ $('btn-r-print').onclick = async () => {
       <table>
         <tr><th>OS</th><th>Entrada</th><th>Cliente</th><th>Placa</th><th>Status</th><th>Orçamento</th><th>Total</th></tr>
         ${R.map(o => `<tr><td>${esc(o.numero)}</td><td>${fmtDate(o.entrada)}</td><td>${esc(o.cliente || '—')}</td><td>${esc(o.nome)}</td>
-          <td>${esc(o.status)}</td><td>${esc(o.orcamento?.status || 'Não enviado')}</td><td>${brl(orcTotal(o.orcamento))}</td></tr>`).join('')}
+          <td>${esc(normStatus(o.status))}</td><td>${esc(o.orcamento?.status || 'Não enviado')}</td><td>${brl(orcTotal(o.orcamento))}</td></tr>`).join('')}
       </table>
       <div class="tot">${R.length} OS · Total orçado ${brl(R.reduce((s, o) => s + orcTotal(o.orcamento), 0))}</div>
     </div>`);
@@ -1024,7 +1081,7 @@ $('btn-print').onclick = async () => {
         <tr><th>Placa</th><td>${esc(o.nome)}</td><th>Código fabricante</th><td>${esc(o.codigo || '—')}</td></tr>
         <tr><th>Cliente</th><td>${esc(o.cliente || '—')}</td><th>Telefone</th><td>${esc(o.telefone || '—')}</td></tr>
         <tr><th>Entrada</th><td>${fmtDate(o.entrada)}</td><th>Saída</th><td>${fmtDate(o.saida)}</td></tr>
-        <tr><th>Status</th><td>${esc(o.status)}</td><th>Garantia</th><td>${esc(o.garantia || 0)} dias${o.saida ? ' (até ' + fmtDate(addDays(o.saida, o.garantia)) + ')' : ''}</td></tr>
+        <tr><th>Status</th><td>${esc(normStatus(o.status))}</td><th>Garantia</th><td>${esc(o.garantia || 0)} dias${o.saida ? ' (até ' + fmtDate(addDays(o.saida, o.garantia)) + ')' : ''}</td></tr>
         <tr><th>Orçamento</th><td>${esc(o.orcamento.status)}</td><th>Valor</th><td>${tot ? brl(tot) : '—'}</td></tr>
       </table>
       <h3>Defeito</h3><p>${esc(o.defeito || '—').replace(/\n/g, '<br>')}</p>
