@@ -1227,19 +1227,60 @@ const drive = (() => {
   const q = s => encodeURIComponent(s);
   const aspas = s => String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 
+  // No celular (app instalado, APK ou navegador do celular) a janela "popup" do Google não consegue
+  // devolver o login ao app. Lá o login é feito na própria tela: vai para o Google e volta.
+  const REDIRECIONAR = matchMedia('(display-mode: standalone)').matches || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  const RETORNO = location.origin + location.pathname.replace(/index\.html$/, '');
+  const TOKEN_KEY = 'os.token', OAUTH_KEY = 'os.oauth', AUTO_KEY = 'os.autoTentado';
+
+  function guardarToken(t, segundos) {
+    token = t; tokenExp = Date.now() + (Number(segundos || 3600) - 60) * 1000;
+    try { localStorage.setItem(TOKEN_KEY, JSON.stringify({ token, tokenExp })); } catch {}
+    clearTimeout(expTimer); expTimer = setTimeout(expirou, tokenExp - Date.now());
+  }
+  function esquecerToken() { token = null; tokenExp = 0; try { localStorage.removeItem(TOKEN_KEY); } catch {} }
+  // Login ainda válido de antes (o app foi fechado e aberto de novo dentro da hora)
+  try {
+    const salvo = JSON.parse(localStorage.getItem(TOKEN_KEY) || 'null');
+    if (salvo && salvo.tokenExp > Date.now()) { token = salvo.token; tokenExp = salvo.tokenExp; expTimer = setTimeout(expirou, tokenExp - Date.now()); }
+  } catch {}
+  // Voltando da página do Google: o token vem no endereço (#access_token=...)
+  let retorno = null;
+  (() => {
+    if (!location.hash.includes('state=')) return;
+    const p = new URLSearchParams(location.hash.slice(1));
+    let pedido = null; try { pedido = JSON.parse(sessionStorage.getItem(OAUTH_KEY) || 'null'); } catch {}
+    if (!pedido || p.get('state') !== pedido.state) return;
+    sessionStorage.removeItem(OAUTH_KEY);
+    history.replaceState(null, '', location.pathname + location.search);
+    retorno = p.get('access_token')
+      ? (guardarToken(p.get('access_token'), p.get('expires_in')), { acao: pedido.acao })
+      : { acao: pedido.acao, erro: p.get('error') || 'cancelado' };
+  })();
+
   // Pede o token ao Google. prompt '' = sem perguntar de novo (se a pessoa já autorizou);
-  // 'select_account' = deixa escolher a conta. O Google só abre a janela a partir de um toque.
-  function getToken(prompt = '') {
+  // 'select_account' = deixa escolher a conta; 'none' = só tenta, sem mostrar nada (celular).
+  // No computador o Google só abre a janela a partir de um toque.
+  function getToken(prompt = '', acao = 'renovar') {
     return new Promise(async (res, rej) => {
       const clientId = (await getMeta('clientId')) || DEFAULT_CLIENT_ID;
-      if (!window.google?.accounts?.oauth2) return rej(new Error('Sem internet ou Google bloqueado'));
       const conta = await getMeta('conta');
+      if (REDIRECIONAR) {
+        const state = Math.random().toString(36).slice(2);
+        sessionStorage.setItem(OAUTH_KEY, JSON.stringify({ state, acao }));
+        const p = new URLSearchParams({ client_id: clientId, redirect_uri: RETORNO, response_type: 'token',
+          scope: SCOPE, include_granted_scopes: 'true', state });
+        if (prompt) p.set('prompt', prompt);
+        if (conta && prompt !== 'select_account') p.set('login_hint', conta);
+        location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+        return; // a página vai para o Google e volta com o token
+      }
+      if (!window.google?.accounts?.oauth2) return rej(new Error('Sem internet ou Google bloqueado'));
       const client = google.accounts.oauth2.initTokenClient({
         client_id: clientId, scope: SCOPE, ...(conta && prompt === '' ? { login_hint: conta } : {}),
         callback: r => {
           if (r.error) return rej(new Error(r.error));
-          token = r.access_token; tokenExp = Date.now() + (r.expires_in - 60) * 1000;
-          clearTimeout(expTimer); expTimer = setTimeout(expirou, tokenExp - Date.now());
+          guardarToken(r.access_token, r.expires_in);
           res(token);
         },
         error_callback: e => rej(new Error(e.type || 'cancelado'))
@@ -1247,7 +1288,19 @@ const drive = (() => {
       client.requestAccessToken({ prompt });
     });
   }
-  function expirou() { token = null; armarRenovacao(); setBtn('☁️ Reconectar'); }
+  function expirou() {
+    esquecerToken(); setBtn('☁️ Reconectar');
+    if (!REDIRECIONAR) armarRenovacao();
+  }
+  // Celular: renova sozinho indo ao Google e voltando, no máximo a cada 10 minutos e nunca com uma OS aberta
+  function tentarRenovarSozinho() {
+    if (!REDIRECIONAR || !TABS.includes(view) || formDirty || itemDirty) return false;
+    const ultima = Number(sessionStorage.getItem(AUTO_KEY) || 0);
+    if (Date.now() - ultima < 10 * 60 * 1000) return false;
+    sessionStorage.setItem(AUTO_KEY, String(Date.now()));
+    getToken('none', 'auto');
+    return true;
+  }
 
   async function api(url, opts = {}) {
     const r = await fetch(url, { ...opts, headers: { Authorization: 'Bearer ' + token, ...(opts.headers || {}) } });
@@ -1432,14 +1485,17 @@ const drive = (() => {
   // Entrar com Google (botão da tela de entrada, ☁️ ou ⚙️): escolhe a conta, separa os dados
   // de cada conta neste aparelho e sincroniza.
   async function entrar() {
-    await getToken('select_account');
+    await getToken('select_account', 'entrar');
+    return concluirEntrada();
+  }
+  async function concluirEntrada() {
     const eu = await quemSou(), email = eu.emailAddress || '';
     const antes = await getMeta('conta');
     if (antes && email && antes !== email) {
       const n = (await getAll()).length + (await getAllFrom('estoque')).length;
       if (n && !confirm(`Este aparelho está com as OS da conta ${antes}.\n\nPara entrar com ${email}, elas saem deste aparelho `
         + `(continuam guardadas no Drive de ${antes}). Alterações ainda não sincronizadas dessa conta serão perdidas.\n\nContinuar?`)) {
-        google.accounts.oauth2.revoke(token, () => {}); token = null; setBtn('☁️ Conectar');
+        esquecerToken(); setBtn('☁️ Conectar');
         throw new Error('cancelado');
       }
       await apagarDoAparelho();
@@ -1457,19 +1513,28 @@ const drive = (() => {
     if (connected()) await sync(true).catch(() => {});
     else if ((await getAll()).some(o => (o.updatedAt || 0) > ultima)
       && !confirm('Há alterações que ainda não foram para o Drive e serão perdidas. Sair mesmo assim?')) return false;
-    if (token) google.accounts.oauth2.revoke(token, () => {});
-    token = null; tokenExp = 0;
+    if (token) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(token), { method: 'POST' }).catch(() => {});
+    esquecerToken();
     await apagarDoAparelho();
     setBtn('☁️ Conectar');
     return true;
   }
 
   async function iniciar() {
-    if (await getMeta('driveOn')) { setBtn('☁️ Reconectar'); armarRenovacao(); }
+    if (retorno?.acao === 'entrar') {
+      if (retorno.erro) { mostrarEntrada(true); if (retorno.erro !== 'access_denied') $('login-erro').textContent = 'Não foi possível entrar: ' + retorno.erro; }
+      else try { const email = await concluirEntrada(); mostrarEntrada(false); toast('Conectado como ' + email); }
+      catch (e) { if (e.message !== 'cancelado') { mostrarEntrada(true); $('login-erro').textContent = 'Não foi possível entrar: ' + e.message; } }
+    } else if (await getMeta('driveOn')) {
+      if (connected()) sync(retorno?.acao !== 'renovar').catch(() => {});
+      else { setBtn('☁️ Reconectar'); if (!tentarRenovarSozinho() && !REDIRECIONAR) armarRenovacao(); }
+    }
     setInterval(() => { if (connected() && document.visibilityState === 'visible') sync(true).catch(() => {}); }, AUTO_MS);
-    document.addEventListener('visibilitychange', () => {
+    document.addEventListener('visibilitychange', async () => {
       if (document.visibilityState !== 'visible') return;
-      if (connected()) sync(true).catch(() => {}); else getMeta('driveOn').then(on => on && armarRenovacao());
+      if (connected()) return void sync(true).catch(() => {});
+      if (!(await getMeta('driveOn'))) return;
+      if (!tentarRenovarSozinho() && !REDIRECIONAR) armarRenovacao();
     });
     window.addEventListener('online', () => { if (connected()) sync(true).catch(() => {}); });
   }
