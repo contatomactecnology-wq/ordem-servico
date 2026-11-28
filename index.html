@@ -226,8 +226,8 @@
       <h3>🔩 Componentes utilizados</h3>
       <p class="hint">Escolha um item da lista para dar baixa automática no estoque (borda verde = ligado ao estoque).</p>
       <div class="table-wrap">
-        <table style="min-width:420px">
-          <thead><tr><th>Componente</th><th>Código / valor</th><th style="width:70px">Qtd</th><th style="width:40px"></th></tr></thead>
+        <table style="min-width:520px">
+          <thead><tr><th>Componente</th><th>Código / valor</th><th style="width:70px">Qtd</th><th style="width:110px">Valor un. (R$)</th><th style="width:40px"></th></tr></thead>
           <tbody id="comp-body"></tbody>
         </table>
       </div>
@@ -253,7 +253,6 @@
       </div>
       <div class="grid" style="margin-top:14px">
         <div><label for="o-mao">Mão de obra (R$)</label><input id="o-mao" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00"></div>
-        <div><label for="o-desconto">Desconto (R$)</label><input id="o-desconto" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00"></div>
         <div><label for="o-validade">Validade (dias)</label><input id="o-validade" type="number" min="1" value="7"></div>
         <div class="full"><label for="o-obs">Observações para o cliente</label>
           <textarea id="o-obs" placeholder="Ex.: Prazo de 3 dias úteis após aprovação. Pagamento via Pix."></textarea></div>
@@ -661,6 +660,7 @@ function readForm() {
     nome: tr.querySelector('.c-nome').value.trim(),
     codigo: tr.querySelector('.c-cod').value.trim(),
     qtd: tr.querySelector('.c-qtd').value.trim(),
+    valor: tr.querySelector('.c-valor').value.trim(),
     estoqueId: tr.dataset.eid || ''
   })).filter(c => c.nome || c.codigo);
   current.orcamento = readOrc();
@@ -728,20 +728,25 @@ $('photos').addEventListener('click', e => {
 $('viewer').onclick = () => $('viewer').classList.add('hidden');
 
 // Componentes (ligados ao estoque pela lista de sugestões)
-function compRow(c = { nome: '', codigo: '', qtd: '1', estoqueId: '' }) {
+function compRow(c = { nome: '', codigo: '', qtd: '1', valor: '', estoqueId: '' }) {
   const tr = document.createElement('tr');
   tr.dataset.eid = c.estoqueId || '';
   tr.classList.toggle('linked', !!tr.dataset.eid);
   tr.innerHTML = `<td><input class="c-nome" list="dl-estoque" placeholder="Ex.: Capacitor eletrolítico" value="${esc(c.nome)}"></td>
     <td><input class="c-cod" placeholder="Ex.: 1000µF 25V" value="${esc(c.codigo)}"></td>
     <td><input class="c-qtd" type="number" min="1" step="any" value="${esc(c.qtd)}"></td>
+    <td><input class="c-valor" type="number" min="0" step="0.01" inputmode="decimal" placeholder="0,00" value="${esc(c.valor ?? '')}"></td>
     <td><button class="danger" title="Remover">×</button></td>`;
   const nome = tr.querySelector('.c-nome');
   nome.addEventListener('change', () => {
     const v = nome.value.trim().toLowerCase();
     const it = stockCache.find(i => itemLabel(i).toLowerCase() === v)
       || (stockCache.filter(i => i.nome.toLowerCase() === v).length === 1 ? stockCache.find(i => i.nome.toLowerCase() === v) : null);
-    if (it) { nome.value = it.nome; tr.querySelector('.c-cod').value = it.codigo || ''; tr.dataset.eid = it.id; }
+    if (it) {
+      nome.value = it.nome; tr.querySelector('.c-cod').value = it.codigo || ''; tr.dataset.eid = it.id;
+      const val = tr.querySelector('.c-valor');
+      if (!val.value && num(it.preco)) val.value = it.preco; // preço de venda do estoque
+    }
     else tr.dataset.eid = '';
     tr.classList.toggle('linked', !!tr.dataset.eid);
     tr.title = it ? `Ligado ao estoque (${num(it.qtd)} un disponíveis)` : '';
@@ -756,11 +761,12 @@ function renderComps() {
 $('btn-add-comp').onclick = () => { const tr = compRow(); $('comp-body').appendChild(tr); tr.querySelector('input').focus(); };
 
 // ---------- Orçamento ----------
-const emptyOrc = () => ({ itens: [], maoObra: '', desconto: '', validade: 7, obs: '', status: 'Não enviado', data: '' });
+const emptyOrc = () => ({ itens: [], maoObra: '', validade: 7, obs: '', status: 'Não enviado', data: '' });
+// Total = itens + mão de obra. (O desconto saiu do orçamento.)
 function orcTotal(orc) {
   if (!orc) return 0;
   const itens = (orc.itens || []).reduce((s, i) => s + num(i.qtd) * num(i.valor), 0);
-  return Math.max(0, itens + num(orc.maoObra) - num(orc.desconto));
+  return Math.max(0, itens + num(orc.maoObra));
 }
 function orcRow(i = { desc: '', qtd: '1', valor: '' }) {
   const tr = document.createElement('tr');
@@ -775,7 +781,7 @@ function orcRow(i = { desc: '', qtd: '1', valor: '' }) {
 function renderOrc() {
   const o = current.orcamento, b = $('orc-body'); b.innerHTML = '';
   (o.itens || []).forEach(i => b.appendChild(orcRow(i)));
-  $('o-mao').value = o.maoObra ?? ''; $('o-desconto').value = o.desconto ?? '';
+  $('o-mao').value = o.maoObra ?? '';
   $('o-validade').value = o.validade || 7; $('o-obs').value = o.obs || ''; $('o-status').value = o.status || 'Não enviado';
   updateOrcTotals();
 }
@@ -787,7 +793,7 @@ function readOrc() {
       qtd: tr.querySelector('.o-qtd').value,
       valor: tr.querySelector('.o-val').value
     })).filter(i => i.desc || num(i.valor)),
-    maoObra: $('o-mao').value, desconto: $('o-desconto').value, validade: $('o-validade').value,
+    maoObra: $('o-mao').value, validade: $('o-validade').value,
     obs: $('o-obs').value.trim(), status: $('o-status').value
   };
 }
@@ -798,7 +804,7 @@ function updateOrcTotals() {
 }
 $('btn-orc-add').onclick = () => { const tr = orcRow(); $('orc-body').appendChild(tr); tr.querySelector('input').focus(); formDirty = true; };
 $('btn-orc-comps').onclick = () => {
-  // Copia os componentes da OS para o orçamento, com o preço de venda do estoque
+  // Copia os componentes da OS para o orçamento, com o valor digitado (ou o preço de venda do estoque)
   const existing = new Set(readOrc().itens.map(i => i.desc.toLowerCase()));
   let n = 0;
   $('comp-body').querySelectorAll('tr').forEach(tr => {
@@ -806,7 +812,8 @@ $('btn-orc-comps').onclick = () => {
     const desc = nome + (cod ? ' ' + cod : '');
     if (!nome || existing.has(desc.toLowerCase())) return;
     const it = stockCache.find(i => i.id === tr.dataset.eid);
-    $('orc-body').appendChild(orcRow({ desc, qtd: tr.querySelector('.c-qtd').value || '1', valor: it?.preco || '' }));
+    const valor = tr.querySelector('.c-valor').value || it?.preco || '';
+    $('orc-body').appendChild(orcRow({ desc, qtd: tr.querySelector('.c-qtd').value || '1', valor }));
     n++;
   });
   if (n) { formDirty = true; updateOrcTotals(); }
@@ -826,7 +833,6 @@ async function orcText(o) {
     orc.itens.forEach(i => L.push(`• ${num(i.qtd)}x ${i.desc} — ${brl(num(i.qtd) * num(i.valor))}`));
   }
   if (num(orc.maoObra)) L.push('Mão de obra: ' + brl(orc.maoObra));
-  if (num(orc.desconto)) L.push('Desconto: -' + brl(orc.desconto));
   L.push('', `*TOTAL: ${brl(orcTotal(orc))}*`);
   L.push('Válido até ' + fmtDate(addDays(orc.data || today(), orc.validade || 7)));
   if (num(o.garantia)) L.push(`Garantia: ${num(o.garantia)} dias`);
@@ -849,7 +855,6 @@ async function orcHTML(o) {
         <tr><th>Descrição</th><th>Qtd</th><th>Valor un.</th><th>Subtotal</th></tr>
         ${orc.itens.map(i => `<tr><td>${esc(i.desc)}</td><td>${num(i.qtd)}</td><td>${brl(i.valor)}</td><td>${brl(num(i.qtd) * num(i.valor))}</td></tr>`).join('')}
         ${num(orc.maoObra) ? `<tr><td colspan="3">Mão de obra</td><td>${brl(orc.maoObra)}</td></tr>` : ''}
-        ${num(orc.desconto) ? `<tr><td colspan="3">Desconto</td><td>-${brl(orc.desconto)}</td></tr>` : ''}
       </table>
       <div class="tot">Total: ${brl(orcTotal(orc))}</div>
       ${num(o.garantia) ? `<p>Garantia: ${num(o.garantia)} dias</p>` : ''}
@@ -1076,8 +1081,9 @@ $('btn-print').onclick = async () => {
   if (!(await save())) return;
   const o = current, tot = orcTotal(o.orcamento);
   const comps = o.componentes.length
-    ? `<table><tr><th>Componente</th><th>Código / valor</th><th>Qtd</th></tr>
-       ${o.componentes.map(c => `<tr><td>${esc(c.nome)}</td><td>${esc(c.codigo)}</td><td>${esc(c.qtd)}</td></tr>`).join('')}</table>`
+    ? `<table><tr><th>Componente</th><th>Código / valor</th><th>Qtd</th><th>Valor un.</th><th>Subtotal</th></tr>
+       ${o.componentes.map(c => `<tr><td>${esc(c.nome)}</td><td>${esc(c.codigo)}</td><td>${esc(c.qtd)}</td>
+         <td>${num(c.valor) ? brl(c.valor) : '—'}</td><td>${num(c.valor) ? brl(num(c.qtd || 1) * num(c.valor)) : '—'}</td></tr>`).join('')}</table>`
     : '<p>—</p>';
   printHTML(`
     <div class="print-os">
