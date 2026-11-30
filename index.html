@@ -222,12 +222,12 @@
     </div>
 
     <div class="card">
-      <h3>🧾 Recibos para o cliente</h3>
+      <h3>🧾 Comprovantes para o cliente</h3>
       <div class="row" style="margin-top:10px">
-        <button id="btn-rec-entrada">📥 Recibo de recebimento</button>
+        <button id="btn-rec-entrada">📥 Comprovante de entrada</button>
         <button id="btn-rec-entrega">📤 Recibo de entrega</button>
       </div>
-      <p class="hint" style="margin-top:8px">Abre o WhatsApp com o recibo pronto para o telefone do cliente.</p>
+      <p class="hint" style="margin-top:8px">Abre o WhatsApp com o comprovante pronto para o telefone do cliente.</p>
     </div>
 
     <div class="card">
@@ -250,6 +250,8 @@
       <div><label for="f-entrada">Data de entrada</label><input id="f-entrada" type="date"></div>
       <div><label for="f-saida">Data de saída</label><input id="f-saida" type="date"></div>
       <div><label for="f-garantia">Garantia (dias)</label><input id="f-garantia" type="number" min="0" value="90"></div>
+      <div class="full"><label for="f-acessorios">Acessórios</label><input id="f-acessorios" placeholder="Ex.: Cabo de força, controle remoto, parafusos"></div>
+      <div class="full"><label for="f-estado">Estado físico</label><textarea id="f-estado" placeholder="Ex.: Riscos na lateral, conector amassado, sem tampa"></textarea></div>
       <div class="full"><label for="f-defeito">Defeito</label><textarea id="f-defeito" placeholder="Defeito relatado / encontrado"></textarea></div>
       <div class="full"><label for="f-solucao">Solução</label><textarea id="f-solucao" placeholder="O que foi feito"></textarea></div>
     </div>
@@ -641,7 +643,7 @@ async function renderList() {
   const st = $('filter-status').value;
   let all = (await getAll()).filter(o => !o.deleted).sort((a, b) => b.createdAt - a.createdAt);
   if (st) all = all.filter(o => normStatus(o.status) === st);
-  if (q) all = all.filter(o => [o.numero, o.nome, o.codigo, o.cliente, o.telefone, o.endereco, o.defeito, o.solucao,
+  if (q) all = all.filter(o => [o.numero, o.nome, o.codigo, o.cliente, o.telefone, o.endereco, o.acessorios, o.estado, o.defeito, o.solucao,
     ...(o.componentes || []).map(c => c.nome + ' ' + c.codigo)].join(' ').toLowerCase().includes(q));
   const el = $('list');
   if (!all.length) { el.innerHTML = `<div class="empty">Nenhuma OS encontrada.<br>Clique em <b>+ Nova OS</b> para começar.</div>`; return; }
@@ -667,7 +669,7 @@ $('search').addEventListener('input', renderList);
 $('filter-status').addEventListener('change', renderList);
 
 // ---------- Formulário da OS ----------
-const FIELDS = ['nome', 'codigo', 'cliente', 'telefone', 'endereco', 'entrada', 'saida', 'garantia', 'status', 'defeito', 'solucao'];
+const FIELDS = ['nome', 'codigo', 'cliente', 'telefone', 'endereco', 'entrada', 'saida', 'garantia', 'status', 'acessorios', 'estado', 'defeito', 'solucao'];
 let current = null; // OS em edição
 
 async function fillClientList() {
@@ -680,7 +682,7 @@ function openForm(o, from = 'list') {
   current = o ? structuredClone(o) : {
     id: crypto.randomUUID(), numero: null, fotos: [], nome: '', codigo: '', cliente: '', telefone: '', endereco: '',
     entrada: today(), saida: '', garantia: 90, status: 'Aberta',
-    defeito: '', solucao: '', componentes: [], baixa: {}, createdAt: Date.now()
+    acessorios: '', estado: '', defeito: '', solucao: '', componentes: [], baixa: {}, createdAt: Date.now()
   };
   if (!current.orcamento) {
     current.orcamento = emptyOrc();
@@ -920,11 +922,13 @@ async function reciboText(o, tipo) {
   const e = await getEmpresa(), L = [];
   const equip = o.nome + (o.codigo ? ` (${o.codigo})` : '');
   if (tipo === 'entrada') {
-    L.push(`*RECIBO DE RECEBIMENTO — ${o.numero}*`);
+    L.push(`*COMPROVANTE DE ENTRADA — ${o.numero}*`);
     if (e.nome) L.push(e.nome + (e.tel ? ' · ' + e.tel : ''));
     L.push('');
     L.push(`Recebemos${o.cliente ? ' de *' + o.cliente + '*' : ''} o equipamento abaixo para análise e conserto:`);
     L.push('', 'Equipamento: ' + equip);
+    L.push('Acessórios: ' + (o.acessorios || 'nenhum'));
+    if (o.estado) L.push('Estado físico: ' + o.estado);
     if (o.defeito) L.push('Defeito informado: ' + o.defeito);
     L.push('Data de entrada: ' + fmtDate(o.entrada || today()));
     L.push('', `Guarde o número *${o.numero}* para acompanhar o serviço e retirar o equipamento.`);
@@ -1176,6 +1180,8 @@ $('btn-print').onclick = async () => {
         <tr><th>Entrada</th><td>${fmtDate(o.entrada)}</td><th>Saída</th><td>${fmtDate(o.saida)}</td></tr>
         <tr><th>Status</th><td>${esc(normStatus(o.status))}</td><th>Garantia</th><td>${esc(o.garantia || 0)} dias${o.saida ? ' (até ' + fmtDate(addDays(o.saida, o.garantia)) + ')' : ''}</td></tr>
         <tr><th>Orçamento</th><td>${esc(o.orcamento.status)}</td><th>Valor</th><td>${tot ? brl(tot) : '—'}</td></tr>
+        <tr><th>Acessórios</th><td colspan="3">${esc(o.acessorios || '—')}</td></tr>
+        ${o.estado ? `<tr><th>Estado físico</th><td colspan="3">${esc(o.estado).replace(/\n/g, '<br>')}</td></tr>` : ''}
       </table>
       <h3>Defeito</h3><p>${esc(o.defeito || '—').replace(/\n/g, '<br>')}</p>
       <h3>Solução</h3><p>${esc(o.solucao || '—').replace(/\n/g, '<br>')}</p>
