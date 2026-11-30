@@ -331,6 +331,7 @@
       <div><label for="i-codigo">Código / valor</label><input id="i-codigo" placeholder="Ex.: 1000µF 25V"></div>
       <div><label for="i-categoria">Categoria</label><input id="i-categoria" list="dl-categorias" placeholder="Ex.: Capacitores"></div>
       <div><label for="i-local">Localização</label><input id="i-local" placeholder="Ex.: Gaveta 3"></div>
+      <div class="full"><label for="i-fornecedor">Fornecedor</label><input id="i-fornecedor" list="dl-fornecedores" placeholder="Ex.: Loja de componentes, site, telefone"></div>
       <div><label for="i-qtd">Quantidade em estoque</label>
         <div class="row" style="flex-wrap:nowrap">
           <button id="i-menos" type="button">−</button>
@@ -426,6 +427,7 @@
 <datalist id="dl-estoque"></datalist>
 <datalist id="dl-clientes"></datalist>
 <datalist id="dl-categorias"></datalist>
+<datalist id="dl-fornecedores"></datalist>
 <div id="viewer" class="hidden"><img alt=""></div>
 <div id="print-area"></div>
 
@@ -984,6 +986,7 @@ async function loadStockCache() {
   stockCache = (await getStock()).sort((a, b) => a.nome.localeCompare(b.nome));
   $('dl-estoque').innerHTML = stockCache.map(i => `<option value="${esc(itemLabel(i))}">Estoque: ${num(i.qtd)}</option>`).join('');
   $('dl-categorias').innerHTML = [...new Set(stockCache.map(i => i.categoria).filter(Boolean))].map(c => `<option value="${esc(c)}">`).join('');
+  $('dl-fornecedores').innerHTML = [...new Set(stockCache.map(i => i.fornecedor?.trim()).filter(Boolean))].sort().map(f => `<option value="${esc(f)}">`).join('');
   const n = stockCache.filter(isLow).length;
   $('low-badge').textContent = n ? `(${n}⚠)` : '';
 }
@@ -1014,7 +1017,7 @@ async function renderStock() {
   await loadStockCache();
   const all = stockCache, q = $('s-search').value.trim().toLowerCase();
   let list = $('s-low').checked ? all.filter(isLow) : all;
-  if (q) list = list.filter(i => [i.nome, i.codigo, i.categoria, i.local].join(' ').toLowerCase().includes(q));
+  if (q) list = list.filter(i => [i.nome, i.codigo, i.categoria, i.local, i.fornecedor].join(' ').toLowerCase().includes(q));
   const lowN = all.filter(isLow).length;
   $('s-stats').innerHTML = stat(all.length, 'Itens') + stat(all.reduce((s, i) => s + num(i.qtd), 0), 'Unidades')
     + stat(lowN, 'Estoque baixo', lowN ? 'low' : '') + stat(brl(all.reduce((s, i) => s + num(i.qtd) * num(i.custo), 0)), 'Valor (custo)');
@@ -1022,7 +1025,7 @@ async function renderStock() {
     <div class="list-item" data-id="${i.id}">
       <div class="li-main">
         <b>${esc(i.nome)}</b>
-        <small>${esc([i.codigo, i.categoria, i.local && '📍 ' + i.local].filter(Boolean).join(' · ') || '—')}</small>
+        <small>${esc([i.codigo, i.categoria, i.local && '📍 ' + i.local, i.fornecedor && '🏪 ' + i.fornecedor].filter(Boolean).join(' · ') || '—')}</small>
       </div>
       <div class="li-side"><b class="${isLow(i) ? 'low' : ''}">${num(i.qtd)} un${isLow(i) ? ' ⚠' : ''}</b>
         <small>mín ${num(i.min)}${num(i.preco) ? ' · ' + brl(i.preco) : ''}</small></div>
@@ -1036,10 +1039,10 @@ $('s-list').addEventListener('click', e => {
   openItem(stockCache.find(i => i.id === it.dataset.id));
 });
 
-const IFIELDS = ['nome', 'codigo', 'categoria', 'local', 'qtd', 'min', 'custo', 'preco'];
+const IFIELDS = ['nome', 'codigo', 'categoria', 'local', 'fornecedor', 'qtd', 'min', 'custo', 'preco'];
 let curItem = null;
 function openItem(i) {
-  curItem = i ? structuredClone(i) : { id: crypto.randomUUID(), nome: '', codigo: '', categoria: '', local: '',
+  curItem = i ? structuredClone(i) : { id: crypto.randomUUID(), nome: '', codigo: '', categoria: '', local: '', fornecedor: '',
     qtd: 0, min: 0, custo: '', preco: '', createdAt: Date.now() };
   for (const k of IFIELDS) $('i-' + k).value = curItem[k] ?? '';
   $('btn-del-item').classList.toggle('hidden', !i);
