@@ -124,6 +124,24 @@
   .conta-linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
   #viewer { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: grid; place-items: center; z-index: 20; cursor: zoom-out; }
   #viewer img { max-width: 95vw; max-height: 95vh; }
+  /* Assinatura do cliente (tela cheia, com o dedo) */
+  #sig { position: fixed; inset: 0; z-index: 40; background: var(--bg); display: flex; flex-direction: column; }
+  #sig .sig-top { padding: 12px 16px; background: var(--card); border-bottom: 1px solid var(--line); font-size: 14px;
+    line-height: 1.45; max-height: 38vh; overflow: auto; }
+  #sig .sig-top .n { color: var(--accent); font-size: 16px; }
+  #sig .sig-top .decl { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  #sig .sig-pad { flex: 1; position: relative; margin: 12px; background: #fff; border: 2px dashed #b8bfcc;
+    border-radius: 12px; touch-action: none; min-height: 160px; }
+  #sig canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #sig .sig-linha { position: absolute; left: 8%; right: 8%; bottom: 22%; border-top: 1px solid #9aa3b2; color: #8a93a3;
+    font-size: 12px; text-align: center; padding-top: 4px; pointer-events: none; }
+  #sig .sig-acoes { display: flex; gap: 10px; padding: 0 12px 14px; }
+  #sig .sig-acoes button { flex: 1; padding: 12px 8px; }
+  @media (orientation: landscape) and (max-height: 520px) { #sig .sig-top { max-height: 24vh; font-size: 12px; padding: 6px 12px; } }
+  .sig-box { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+  .sig-box img { background: #fff; height: 84px; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
+  .sig-box .sig-info { flex: 1; min-width: 180px; }
+  .sig-box .aviso { color: var(--warn); }
   .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: #222; color: #fff;
     padding: 10px 18px; border-radius: 8px; z-index: 30; max-width: 90vw; text-align: center; }
 
@@ -131,7 +149,7 @@
   #print-area { display: none; }
   @media print {
     body { background: #fff; color: #000; }
-    header, main, #viewer, .toast { display: none !important; }
+    header, main, #viewer, #sig, #login, .toast { display: none !important; }
     #print-area { display: block; }
     @page { margin: 8mm; }
   }
@@ -148,6 +166,8 @@
   .print-os .ph img { width: 55mm; height: 55mm; object-fit: cover; border: 1px solid #999; }
   .print-os .emp { border-bottom: 2px solid #000; padding-bottom: 3mm; margin-bottom: 4mm; }
   .print-os .tot { text-align: right; font-size: 14pt; font-weight: bold; margin-top: 3mm; }
+  .print-os .assin { margin-top: 8mm; width: 80mm; font-size: 9pt; }
+  .print-os .assin img { display: block; height: 22mm; max-width: 80mm; border-bottom: 1px solid #000; }
   .print-os .ass { margin-top: 18mm; border-top: 1px solid #000; width: 80mm; padding-top: 1mm; font-size: 9pt; }
 </style>
 </head>
@@ -223,11 +243,15 @@
 
     <div class="card">
       <h3>🧾 Comprovantes para o cliente</h3>
+      <div id="sig-box" class="sig-box hidden" style="margin-top:10px"></div>
       <div class="row" style="margin-top:10px">
+        <button id="btn-sig">✍️ Assinatura do cliente</button>
         <button id="btn-rec-entrada">📥 Comprovante de entrada</button>
+        <button id="btn-rec-print">🖨️ Imprimir comprovante</button>
         <button id="btn-rec-entrega">📤 Recibo de entrega</button>
       </div>
-      <p class="hint" style="margin-top:8px">Abre o WhatsApp com o comprovante pronto para o telefone do cliente.</p>
+      <p class="hint" style="margin-top:8px">A assinatura é opcional: use quando o cliente estiver no balcão.
+        Os botões de comprovante e recibo abrem o WhatsApp com o texto pronto; o comprovante impresso / PDF sai com a assinatura.</p>
     </div>
 
     <div class="card">
@@ -429,6 +453,15 @@
 <datalist id="dl-categorias"></datalist>
 <datalist id="dl-fornecedores"></datalist>
 <div id="viewer" class="hidden"><img alt=""></div>
+<div id="sig" class="hidden" role="dialog" aria-modal="true" aria-label="Assinatura do cliente">
+  <div class="sig-top" id="sig-resumo"></div>
+  <div class="sig-pad"><canvas id="sig-canvas"></canvas><div class="sig-linha">Assine acima da linha</div></div>
+  <div class="sig-acoes">
+    <button id="sig-cancelar" type="button">Cancelar</button>
+    <button id="sig-limpar" type="button">Limpar</button>
+    <button id="sig-ok" class="primary" type="button">✓ Confirmar</button>
+  </div>
+</div>
 <div id="print-area"></div>
 
 <script>
@@ -620,6 +653,7 @@ function goTo(v) {
 }
 function goBack() {
   if (!$('viewer').classList.contains('hidden')) { $('viewer').classList.add('hidden'); return; }
+  if (!$('sig').classList.contains('hidden')) { fecharAssinatura(); return; }
   if (view === 'list') {
     if (confirm('Deseja sair do programa?')) {
       exiting = true; history.back();
@@ -694,7 +728,7 @@ function openForm(o, from = 'list') {
   for (const k of FIELDS) $('f-' + k).value = current[k] ?? '';
   $('f-status').value = normStatus(current.status); renderStatus();
   $('btn-delete').classList.toggle('hidden', !current.numero);
-  renderPhotos(); renderComps(); renderOrc(); fillClientList();
+  renderPhotos(); renderComps(); renderOrc(); renderSig(); fillClientList();
   formDirty = false;
   show('form');
 }
@@ -934,6 +968,8 @@ async function reciboText(o, tipo) {
     if (o.defeito) L.push('Defeito informado: ' + o.defeito);
     L.push('Data de entrada: ' + fmtDate(o.entrada || today()));
     L.push('', `Guarde o número *${o.numero}* para acompanhar o serviço e retirar o equipamento.`);
+    if (o.assinatura) L.push('', `✍️ Assinado pelo cliente em ${fmtDataHora(o.assinatura.em)}.`);
+    else L.push('', '✅ Confira os dados acima e responda *DE ACORDO* para confirmar.');
   } else {
     const saida = o.saida || today(), tot = orcTotal(o.orcamento);
     L.push(`*RECIBO DE ENTREGA — ${o.numero}*`);
@@ -960,6 +996,127 @@ async function enviarRecibo(tipo) {
   if (!current.telefone) toast('Sem telefone na OS: escolha o contato no WhatsApp');
   openWhats(current.telefone, await reciboText(current, tipo));
 }
+// ---------- Assinatura do cliente (opcional, feita com o dedo na tela) ----------
+// Guarda a imagem, a data/hora e os dados que o cliente viu ao assinar (para avisar se mudarem depois).
+const SIG_CAMPOS = ['acessorios', 'estado', 'defeito'];
+const fmtDataHora = iso => new Date(iso).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+const sigCanvas = $('sig-canvas');
+let sigTracos = [], sigTraco = null;
+
+function sigPincel(c) { c.lineWidth = 2.6; c.lineCap = c.lineJoin = 'round'; c.strokeStyle = '#111'; }
+function sigRedesenhar() {
+  const r = sigCanvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+  sigCanvas.width = Math.round(r.width * dpr); sigCanvas.height = Math.round(r.height * dpr);
+  const c = sigCanvas.getContext('2d');
+  c.setTransform(dpr, 0, 0, dpr, 0, 0); sigPincel(c);
+  for (const t of sigTracos) {
+    c.beginPath(); c.moveTo(t[0][0], t[0][1]);
+    for (const [x, y] of t.length > 1 ? t.slice(1) : [[t[0][0] + 0.1, t[0][1]]]) c.lineTo(x, y);
+    c.stroke();
+  }
+}
+function sigPonto(e) { const r = sigCanvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+sigCanvas.addEventListener('pointerdown', e => {
+  e.preventDefault(); try { sigCanvas.setPointerCapture(e.pointerId); } catch {}
+  sigTraco = [sigPonto(e)]; sigTracos.push(sigTraco); sigRedesenhar();
+});
+sigCanvas.addEventListener('pointermove', e => {
+  if (!sigTraco) return;
+  const c = sigCanvas.getContext('2d');
+  const evs = e.getCoalescedEvents?.();
+  for (const ev of evs?.length ? evs : [e]) {
+    const p = sigPonto(ev), ult = sigTraco[sigTraco.length - 1];
+    c.beginPath(); c.moveTo(ult[0], ult[1]); c.lineTo(p[0], p[1]); c.stroke();
+    sigTraco.push(p);
+  }
+});
+for (const ev of ['pointerup', 'pointercancel']) sigCanvas.addEventListener(ev, () => sigTraco = null);
+addEventListener('resize', () => { if (!$('sig').classList.contains('hidden')) sigRedesenhar(); });
+
+// Recorta só a área assinada, com fundo branco, em PNG pequeno
+function sigExportar() {
+  const pts = sigTracos.flat();
+  if (pts.length < 8) return null;
+  const pad = 10, xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs) - pad, y0 = Math.min(...ys) - pad, w = Math.max(...xs) + pad - x0, h = Math.max(...ys) + pad - y0;
+  const k = Math.min(1.5, 600 / w, 240 / h);
+  const out = document.createElement('canvas');
+  out.width = Math.ceil(w * k); out.height = Math.ceil(h * k);
+  const c = out.getContext('2d');
+  c.fillStyle = '#fff'; c.fillRect(0, 0, out.width, out.height);
+  c.setTransform(k, 0, 0, k, -x0 * k, -y0 * k); sigPincel(c);
+  for (const t of sigTracos) { c.beginPath(); c.moveTo(t[0][0], t[0][1]); t.slice(1).forEach(([x, y]) => c.lineTo(x, y)); c.stroke(); }
+  return out.toDataURL('image/png');
+}
+function abrirAssinatura() {
+  readForm();
+  if (!current.nome) { toast('Informe o nome da placa antes de pedir a assinatura'); $('f-nome').focus(); return; }
+  const o = current, linha = (rot, v) => `<div><b>${rot}:</b> ${esc(v)}</div>`;
+  $('sig-resumo').innerHTML = `<div class="n"><b>${esc(o.numero || 'Nova OS')}</b> · ${esc(o.nome)}${o.codigo ? ' (' + esc(o.codigo) + ')' : ''}</div>`
+    + (o.cliente ? linha('Cliente', o.cliente) : '')
+    + linha('Acessórios', o.acessorios || 'nenhum')
+    + (o.estado ? linha('Estado físico', o.estado) : '')
+    + (o.defeito ? linha('Defeito informado', o.defeito) : '')
+    + `<div class="decl">Confirmo que conferi os dados acima e deixei o equipamento nessas condições.</div>`;
+  sigTracos = []; sigTraco = null;
+  $('sig').classList.remove('hidden');
+  requestAnimationFrame(sigRedesenhar);
+}
+const fecharAssinatura = () => $('sig').classList.add('hidden');
+function renderSig() {
+  const a = current.assinatura, box = $('sig-box');
+  $('btn-sig').textContent = a ? '✍️ Assinar de novo' : '✍️ Assinatura do cliente';
+  box.classList.toggle('hidden', !a);
+  if (!a) { box.innerHTML = ''; return; }
+  const mudou = SIG_CAMPOS.some(k => (a.dados?.[k] || '') !== $('f-' + k).value.trim());
+  box.innerHTML = `<img src="${a.img}" alt="Assinatura do cliente">
+    <div class="sig-info"><div><b>Assinado pelo cliente</b></div><div class="hint">${fmtDataHora(a.em)}</div>
+      ${mudou ? '<div class="hint aviso">⚠ Acessórios, estado físico ou defeito foram alterados depois da assinatura.</div>' : ''}
+      <button type="button" class="danger" id="sig-remover" style="margin-top:6px">Remover assinatura</button></div>`;
+}
+$('btn-sig').onclick = abrirAssinatura;
+$('sig-cancelar').onclick = fecharAssinatura;
+$('sig-limpar').onclick = () => { sigTracos = []; sigRedesenhar(); };
+$('sig-ok').onclick = async () => {
+  const img = sigExportar();
+  if (!img) { toast('Peça para o cliente assinar no quadro branco'); return; }
+  current.assinatura = { img, em: new Date().toISOString(), dados: Object.fromEntries(SIG_CAMPOS.map(k => [k, current[k] || ''])) };
+  fecharAssinatura(); formDirty = true; renderSig();
+  await save(); // grava na hora para a assinatura não se perder
+};
+$('sig-box').addEventListener('click', e => {
+  if (e.target.id !== 'sig-remover' || !confirm('Remover a assinatura do cliente desta OS?')) return;
+  delete current.assinatura; formDirty = true; renderSig();
+});
+$('view-form').addEventListener('input', e => { if (current?.assinatura && SIG_CAMPOS.includes(e.target.id.slice(2))) renderSig(); });
+
+// Comprovante de entrada para imprimir / salvar em PDF (com a assinatura, se houver)
+async function entradaHTML(o) {
+  const e = await getEmpresa(), lin = (r, v) => `<tr><th>${r}</th><td colspan="3">${esc(v).replace(/\n/g, '<br>')}</td></tr>`;
+  return `
+    <div class="print-os">
+      <div class="emp"><b style="font-size:14pt">${esc(e.nome || 'Comprovante de entrada')}</b><br>${esc([e.tel, e.end].filter(Boolean).join(' · '))}</div>
+      <h2>Comprovante de entrada ${esc(o.numero)}</h2>
+      <table>
+        <tr><th>Cliente</th><td>${esc(o.cliente || '—')}</td><th>Telefone</th><td>${esc(o.telefone || '—')}</td></tr>
+        ${o.endereco ? lin('Endereço', o.endereco) : ''}
+        <tr><th>Equipamento</th><td>${esc(o.nome)}</td><th>Código</th><td>${esc(o.codigo || '—')}</td></tr>
+        <tr><th>Data de entrada</th><td colspan="3">${fmtDate(o.entrada)}</td></tr>
+        ${lin('Acessórios', o.acessorios || 'nenhum')}
+        ${o.estado ? lin('Estado físico', o.estado) : ''}
+        ${o.defeito ? lin('Defeito informado', o.defeito) : ''}
+      </table>
+      <p>Recebemos o equipamento acima para análise e conserto, nas condições descritas.
+        Guarde o número <b>${esc(o.numero)}</b> para acompanhar o serviço e retirar o equipamento.</p>
+      ${o.fotos?.length ? `<div class="ph">${o.fotos.map(f => `<img src="${f}">`).join('')}</div>` : ''}
+      ${o.assinatura
+        ? `<div class="assin"><img src="${o.assinatura.img}" alt="">Assinatura do cliente · ${fmtDataHora(o.assinatura.em)}</div>`
+        : '<div class="ass">Assinatura do cliente</div>'}
+      ${e.horario ? `<p style="margin-top:6mm">Atendimento: ${esc(e.horario)}</p>` : ''}
+    </div>`;
+}
+$('btn-rec-print').onclick = async () => { if (await save()) printHTML(await entradaHTML(current)); };
+
 $('btn-rec-entrada').onclick = () => enviarRecibo('entrada');
 $('btn-rec-entrega').onclick = () => enviarRecibo('entrega');
 $('btn-orc-share').onclick = () => sendOrc('share');
@@ -1189,6 +1346,7 @@ $('btn-print').onclick = async () => {
       <h3>Defeito</h3><p>${esc(o.defeito || '—').replace(/\n/g, '<br>')}</p>
       <h3>Solução</h3><p>${esc(o.solucao || '—').replace(/\n/g, '<br>')}</p>
       <h3>Componentes utilizados</h3>${comps}
+      ${o.assinatura ? `<div class="assin"><img src="${o.assinatura.img}" alt="">Assinatura do cliente na entrada · ${fmtDataHora(o.assinatura.em)}</div>` : ''}
       ${o.fotos.length ? `<div class="ph">${o.fotos.map(f => `<img src="${f}">`).join('')}</div>` : ''}
     </div>`);
 };

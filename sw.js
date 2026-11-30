@@ -1,5 +1,5 @@
 // Service worker: deixa o app funcionando offline
-const CACHE = 'os-v13';
+const CACHE = 'os-v15';
 const FILES = ['./', './index.html', './manifest.json', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
